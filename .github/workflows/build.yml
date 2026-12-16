@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o GlassNotif.zip
+      - run: unzip -o "StatusBar (1).zip"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -13,8 +13,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle -p GlassNotif :app:assembleDebug
+      - run: gradle -p StatusBar :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: GlassNotif-apk
-          path: GlassNotif/app/build/outputs/apk/debug/app-debug.apk
+          name: StatusBar-apk
+          path: StatusBar/app/build/outputs/apk/debug/app-debug.apk
