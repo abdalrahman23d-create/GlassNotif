@@ -5,7 +5,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o "StatusBar (1).zip"
+        with:
+          fetch-depth: 0
+      - run: |
+          f=$(git log --format= --name-only --diff-filter=AM -- 'StatusBar*.zip' | grep -m1 .)
+          unzip -o "$f"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
