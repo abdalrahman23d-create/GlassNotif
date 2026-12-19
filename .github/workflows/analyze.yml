@@ -1,0 +1,40 @@
+name: analyze
+on:
+  push:
+    paths: ['.github/workflows/analyze.yml']
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: decompile
+        run: |
+          mkdir -p w/x && cd w
+          f=$(ls ../*.apk 2>/dev/null | head -1)
+          if [ -n "$f" ]; then
+            cp "$f" app.apk; unzip -q app.apk -d x
+          else
+            z=$(ls ../*.zip | grep -vi statusbar | grep -vi glassnotif | head -1)
+            unzip -q "$z" -d x; (cd x && zip -qr ../app.apk .)
+          fi
+          curl -sL https://github.com/skylot/jadx/releases/download/v1.5.0/jadx-1.5.0.zip -o j.zip
+          unzip -q j.zip -d jadx
+          export JAVA_OPTS="-Xmx5g"
+          jadx/bin/jadx -d out --show-bad-code -j 2 app.apk || true
+          {
+            echo "== MANIFEST =="; head -80 out/resources/AndroidManifest.xml 2>/dev/null
+            echo "== xposed_init =="; cat x/assets/xposed_init || true
+            echo "== classes referenced by name =="
+            grep -rhoE '"(com\.(android|samsung|transsion|sec|sprd|mediatek)[A-Za-z0-9_.$]*)"' out/sources | sort | uniq -c | sort -rn | head -300
+            echo "== hooks on touch / notif =="
+            grep -rn --include=*.java -E 'handleExternalIntercept|NotifCenter|TrPanelViewPager|NotificationPanel|findAndHookMethod' out/sources | head -200
+          } > ../report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icc-report
+          path: |
+            report.txt
+            w/out/sources
