@@ -379,9 +379,9 @@ jobs:
             $BT/zipalign -f -p 4 st$V.apk al$V.apk
             $BT/apksigner sign --ks k.jks --ks-pass pass:android --key-pass pass:android --out out/iControlCenter-patch-$V.apk al$V.apk
             $BT/apksigner verify out/iControlCenter-patch-$V.apk
-      ls -la out
+      done
+          ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: icc-patched
           path: out/*.apk
-          
