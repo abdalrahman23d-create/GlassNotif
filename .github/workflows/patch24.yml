@@ -1,0 +1,466 @@
+name: patch24
+on:
+  push:
+    paths: ['.github/workflows/patch24.yml']
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: build
+        run: |
+          set -e
+          SRC=$(ls *.apk | grep -i icontrol | head -1)
+          echo "source: $SRC"
+          curl -sL https://github.com/iBotPeaches/Apktool/releases/download/v2.12.0/apktool_2.12.0.jar -o apktool.jar
+          cat > patch.py <<'PY'
+          import re, glob, sys
+          variant = sys.argv[1]
+          d = sys.argv[2]
+          def sub_in(pattern, old, new, must=True):
+              n = 0
+              for f in glob.glob(d + pattern):
+                  s = open(f, encoding='utf-8').read()
+                  if old in s:
+                      c = s.count(old)
+                      open(f, 'w', encoding='utf-8').write(s.replace(old, new))
+                      n += c
+                      print('patched', old, '->', new, 'x', c, 'in', f)
+              if must and n == 0:
+                  sys.exit('ERROR: not found: ' + old)
+          sub_in('/smali*/dev/flexy/controlcenter/TranEntry.smali', 'com.android.systemui.animation.TrAnimController', 'com.transsion.systemui.controlcenter.ControlCenterAnimHelper')
+          if variant == 'B':
+              m = 0
+              for f in glob.glob(d + '/smali*/dev/ryo/liveblur/SbKeep.smali'):
+                  s = open(f, encoding='utf-8').read()
+                  pat = re.compile(r'(\.method [^\n]*killStockNc\(\)Z\n)(.*?)(\.end method)', re.S)
+                  s2, c = pat.subn(lambda x: x.group(1) + '    .locals 1\n    const/4 v0, 0x0\n    return v0\n' + x.group(3), s)
+                  if c:
+                      open(f, 'w', encoding='utf-8').write(s2)
+                      m += c
+                      print('patched killStockNc in', f)
+              if m == 0:
+                  sys.exit('ERROR: killStockNc not found')
+          if variant in ('F', 'G', 'H', 'M1', 'M2'):
+              sub_in('/smali*/dev/flexy/controlcenter/TranEntry.smali', '"loadDimens"', '"loadDimensX"')
+              sub_in('/smali*/dev/ryo/liveblur/Hook.smali', '"com.transsion.systemui.shade.panel.TrPanelViewPagerController"', '"com.android.systemui.statusbar.phone.PhoneStatusBarViewController"')
+              sub_in('/smali*/dev/ryo/liveblur/Hook.smali', '"handleExternalInterceptTouch"', '"onTouch"')
+              sub_in('/smali*/dev/ryo/liveblur/Hook.smali', '"handleExternalTouch"', '"onTouch"')
+              getter = None
+              for f in glob.glob(d + '/smali*/dev/ryo/liveblur/Hook.smali'):
+                  txt = open(f, encoding='utf-8').read()
+                  for mm in re.finditer(r'\.method static synthetic (access\$\d+)\(Ldev/ryo/liveblur/Hook;\)Z(.*?)\.end method', txt, re.S):
+                      if '->toNotif:Z' in mm.group(2):
+                          getter = mm.group(1)
+              if not getter:
+                  sys.exit('ERROR: toNotif getter not found')
+              print('getter =', getter)
+              done = 0
+              rx = re.compile(r'(invoke-static \{v\d+\}, Ldev/ryo/liveblur/Hook;->' + re.escape(getter) + r'\(Ldev/ryo/liveblur/Hook;\)Z\s+move-result (v\d+)\s+)(if-(eqz|nez) \2, :\w+)')
+              for f in glob.glob(d + '/smali*/dev/ryo/liveblur/Hook$*.smali'):
+                  txt = open(f, encoding='utf-8').read()
+                  def rep(m):
+                      if variant in ('M1', 'M2'):
+                          return m.group(0)
+                      val = '0x1' if m.group(4) == 'eqz' else '0x0'
+                      print('forcing', m.group(2), '=', val, 'before', m.group(3))
+                      return m.group(1) + 'const/16 ' + m.group(2) + ', ' + val + '\n\n    ' + m.group(3)
+                  new_txt, c = rx.subn(rep, txt)
+                  if c:
+                      open(f, 'w', encoding='utf-8').write(new_txt)
+                      done += c
+                      print('patched', c, 'branch(es) in', f)
+              if done != 1:
+                  sys.exit('ERROR: expected exactly 1 branch, found ' + str(done))
+              m = 0
+              for f in glob.glob(d + '/smali*/dev/ryo/liveblur/SbKeep.smali'):
+                  s = open(f, encoding='utf-8').read()
+                  pat = re.compile(r'(\.method [^\n]*killStockNcOnLock\(\)Z\n)(.*?)(\.end method)', re.S)
+                  s2, c = pat.subn(lambda x: x.group(1) + '    .locals 1\n    const/4 v0, 0x0\n    return v0\n' + x.group(3), s)
+                  if c:
+                      open(f, 'w', encoding='utf-8').write(s2)
+                      m += c
+                      print('patched killStockNcOnLock in', f)
+              if m == 0:
+                  sys.exit('ERROR: killStockNcOnLock not found')
+              if variant in ('H', 'M1', 'M2'):
+                  rxf = re.compile(r'(getX\(\)F\s+move-result (v\d+)(?:(?!getX)[\s\S]){0,600}?)cmpg-float (v\d+), \2, (v\d+)')
+                  tot = 0
+                  for f in glob.glob(d + '/smali*/dev/ryo/liveblur/Hook$*.smali'):
+                      txt = open(f, encoding='utf-8').read()
+                      new_txt, c = rxf.subn(lambda m: m.group(1) + 'cmpg-float ' + m.group(3) + ', ' + m.group(4) + ', ' + (m.group(4) if variant in ('M1', 'M2') else m.group(2)), txt)
+                      if c:
+                          open(f, 'w', encoding='utf-8').write(new_txt)
+                          tot += c
+                          print('swapped side compare x', c, 'in', f)
+                  if tot < 1 or tot > 2:
+                      for f in glob.glob(d + '/smali*/dev/ryo/liveblur/Hook$*.smali'):
+                          L = open(f, encoding='utf-8').read().split('\n')
+                          for i, ln in enumerate(L):
+                              if 'getX()F' in ln:
+                                  print('=== DUMP', f, 'line', i)
+                                  print('\n'.join(L[max(0, i - 3):i + 25]))
+                      sys.exit('ERROR: side compare matches = ' + str(tot))
+              if variant in ('M1', 'M2'):
+                  pass
+              if variant == 'M2':
+                  m = 0
+                  for f in glob.glob(d + '/smali*/dev/ryo/liveblur/SbKeep.smali'):
+                      s = open(f, encoding='utf-8').read()
+                      pat = re.compile(r'(\.method [^\n]*killStockNc\(\)Z\n)(.*?)(\.end method)', re.S)
+                      s2, c = pat.subn(lambda x: x.group(1) + '    .locals 1\n    const/4 v0, 0x0\n    return v0\n' + x.group(3), s)
+                      if c:
+                          open(f, 'w', encoding='utf-8').write(s2)
+                          m += c
+                  if m == 0:
+                      sys.exit('ERROR: killStockNc not found')
+              if variant == 'G':
+                  sub_in('/smali*/dev/ryo/liveblur/Hook$*.smali', '0x3f6b851f', '0x3da3d70a')
+          if variant == 'M2':
+              cnt = 0
+              rxe = re.compile(r'invoke-virtual \{[vp]\d+\}, Ldev/ryo/liveblur/Hook;->ccExpansion\(\)F\s+move-result ([vp]\d+)')
+              for f in glob.glob(d + '/smali*/dev/ryo/liveblur/Hook$2.smali'):
+                  txt = open(f, encoding='utf-8').read()
+                  t2, c = rxe.subn(lambda m: 'const/16 ' + m.group(1) + ', 0x0', txt)
+                  if c:
+                      open(f, 'w', encoding='utf-8').write(t2)
+                      cnt += c
+                      print('blur follows CC progress only x', c, 'in', f)
+              if cnt != 1:
+                  sys.exit('ERROR: ccExpansion calls in Hook$2 = ' + str(cnt))
+          nfc = 0
+          rxn = re.compile(r'(\n[ \t]*)sput-boolean ([vp]\d+), Ldev/flexy/controlcenter/Controls;->nfcMissing:Z')
+          for f in glob.glob(d + '/smali*/dev/flexy/controlcenter/Controls.smali'):
+              txt = open(f, encoding='utf-8').read()
+              t2, c = rxn.subn(lambda m: m.group(1) + 'const/16 ' + m.group(2) + ', 0x0' + m.group(0), txt)
+              if c:
+                  open(f, 'w', encoding='utf-8').write(t2)
+                  nfc += c
+                  print('nfc retry patched x', c, 'in', f)
+          if nfc < 1:
+              sys.exit('ERROR: nfcMissing store not found')
+          tm = 0
+          rxt = re.compile(r'Ldev/flexy/controlcenter/FeatureDisplaySound;->onLongPress\([^)]*\)V')
+          for f in glob.glob(d + '/smali*/dev/flexy/controlcenter/DSTorchModule$$Lambda$3.smali'):
+              txt = open(f, encoding='utf-8').read()
+              t2, c = rxt.subn('Ldev/flexy/controlcenter/TorchMenu;->show(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V', txt)
+              if c:
+                  open(f, 'w', encoding='utf-8').write(t2)
+                  tm += c
+                  print('torch long press redirected x', c, 'in', f)
+          if tm != 1:
+              sys.exit('ERROR: torch long press hook count = ' + str(tm))
+          gate = 0
+          for f in glob.glob(d + '/smali*/dev/flexy/controlcenter/ConnExpanded.smali'):
+              L = open(f, encoding='utf-8').read().split('\n')
+              out = []
+              i = 0
+              while i < len(L):
+                  ln = L[i]
+                  out.append(ln)
+                  i += 1
+                  if ln.startswith('.method public static open(Ldev/flexy/controlcenter/CCView;Ldev/flexy/controlcenter/Module;)V'):
+                      # copy directives until the first real instruction
+                      loc = None
+                      while i < len(L):
+                          cur = L[i]
+                          st = cur.strip()
+                          if st.startswith('.locals'):
+                              loc = len(out)
+                              out.append(cur)
+                              i += 1
+                              continue
+                          if st.startswith('.annotation') or st.startswith('.param'):
+                              while True:
+                                  out.append(L[i])
+                                  endl = L[i].strip()
+                                  i += 1
+                                  if endl.startswith('.end annotation') or endl.startswith('.end param') or (endl.startswith('.param') and not st.startswith('.annotation') and False):
+                                      break
+                                  if st.startswith('.param') and i < len(L) and not L[i].strip().startswith(('.annotation', 'value', '.end')) :
+                                      break
+                              continue
+                          if st == '' or st.startswith(('.prologue', '.line', '.local ', '.restart')):
+                              out.append(cur)
+                              i += 1
+                              continue
+                          break
+                      if loc is None:
+                          sys.exit('ERROR: .locals not found in ConnExpanded.open')
+                      n = int(out[loc].strip().split()[1])
+                      r = 'v' + str(n)
+                      out[loc] = '    .locals ' + str(n + 1)
+                      out.extend([
+                          '    invoke-static {}, Ldev/flexy/controlcenter/LaunchActions;->keyguardLocked()Z',
+                          '    move-result ' + r,
+                          '    if-eqz ' + r + ', :tm_go',
+                          '    return-void',
+                          '    :tm_go'])
+                      gate += 1
+              if gate:
+                  open(f, 'w', encoding='utf-8').write('\n'.join(out))
+                  print('network panels blocked on lock screen x', gate, 'in', f)
+          if gate != 1:
+              sys.exit('ERROR: ConnExpanded.open gate count = ' + str(gate))
+          PY
+          cat > repack.py <<'PY'
+          import zipfile, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          zi = zipfile.ZipFile(src)
+          zo = zipfile.ZipFile(dst, 'w')
+          for i in zi.infolist():
+              data = zi.read(i.filename)
+              if i.filename.startswith('META-INF/') and i.filename.endswith(('.SF', '.RSA', '.MF')):
+                  continue
+              comp = zipfile.ZIP_STORED if i.filename == 'resources.arsc' else zipfile.ZIP_DEFLATED
+              zo.writestr(i.filename, data, compress_type=comp)
+          if len(sys.argv) > 3:
+              n = len([x for x in zi.namelist() if x.startswith('classes') and x.endswith('.dex')])
+              name = 'classes%d.dex' % (n + 1)
+              zo.writestr(name, open(sys.argv[3], 'rb').read(), compress_type=zipfile.ZIP_DEFLATED)
+              print('added', name)
+          zo.close()
+          PY
+          mkdir -p fix/dev/flexy/controlcenter
+          cat > fix/dev/flexy/controlcenter/TorchMenu.java <<'JAVA'
+          package dev.flexy.controlcenter;
+
+          import android.app.Dialog;
+          import android.content.Context;
+          import android.content.ContextWrapper;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.hardware.camera2.CameraManager;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import java.lang.reflect.Method;
+          import java.util.HashMap;
+
+          public final class TorchMenu {
+              private static final HashMap<String, Boolean> ON = new HashMap<>();
+              private static boolean watching;
+
+              private static void log(String m) {
+                  try {
+                      android.util.Log.e("TorchMenu", m);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private static boolean on(String id) {
+                  Boolean b = ON.get(id);
+                  return b != null && b;
+              }
+
+              private static void watch(final CameraManager cm) {
+                  if (watching) return;
+                  watching = true;
+                  cm.registerTorchCallback(new CameraManager.TorchCallback() {
+                      @Override
+                      public void onTorchModeChanged(String id, boolean enabled) {
+                          ON.put(id, enabled);
+                      }
+                  }, new Handler(Looper.getMainLooper()));
+              }
+
+              private static void set(CameraManager cm, String id, boolean value) {
+                  try {
+                      cm.setTorchMode(id, value);
+                      ON.put(id, value);
+                  } catch (Throwable t) {
+                      log("setTorchMode " + id + " " + value + ": " + t);
+                  }
+              }
+
+              private static void rear(CameraManager cm) {
+                  if (on("0") && !on("1")) {
+                      set(cm, "0", false);
+                      return;
+                  }
+                  set(cm, "1", false);
+                  set(cm, "0", true);
+              }
+
+              private static void front(CameraManager cm) {
+                  if (on("1") && !on("0")) {
+                      set(cm, "1", false);
+                      return;
+                  }
+                  set(cm, "0", false);
+                  set(cm, "1", true);
+              }
+
+              private static void both(CameraManager cm) {
+                  if (on("0") && on("1")) {
+                      set(cm, "0", false);
+                      set(cm, "1", false);
+                      return;
+                  }
+                  set(cm, "0", true);
+                  set(cm, "1", true);
+              }
+
+              private static int dp(Context c, int v) {
+                  return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
+              }
+
+              private static TextView button(Context c, String text, int fill) {
+                  TextView t = new TextView(c);
+                  t.setText(text);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(c, 8), dp(c, 18), dp(c, 8), dp(c, 18));
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(fill);
+                  g.setCornerRadius(dp(c, 18));
+                  t.setBackground(g);
+                  return t;
+              }
+
+              private static LinearLayout.LayoutParams cell(Context c) {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                  p.setMargins(dp(c, 5), dp(c, 5), dp(c, 5), dp(c, 5));
+                  return p;
+              }
+
+              // called from the flashlight tile on a long press; first two arguments are the stock view and module
+              public static void show(final Object cc, final Object module, final String key) {
+                  try {
+                      final Context base = ((View) cc).getContext();
+                      final CameraManager cm = (CameraManager) base.getSystemService(Context.CAMERA_SERVICE);
+                      watch(cm);
+
+                      final Dialog d = new Dialog(new ContextWrapper(base) {
+                          @Override
+                          public Object getSystemService(String name) {
+                              return base.getSystemService(name);
+                          }
+                      }, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+
+                      LinearLayout root = new LinearLayout(base);
+                      root.setOrientation(LinearLayout.VERTICAL);
+                      root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                      root.setPadding(dp(base, 14), dp(base, 14), dp(base, 14), dp(base, 14));
+                      GradientDrawable bg = new GradientDrawable();
+                      bg.setColor(0xF2202020);
+                      bg.setCornerRadius(dp(base, 28));
+                      root.setBackground(bg);
+
+                      TextView title = new TextView(base);
+                      title.setText("الكشاف");
+                      title.setTextColor(Color.WHITE);
+                      title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                      title.setPadding(dp(base, 10), dp(base, 6), dp(base, 10), dp(base, 10));
+                      root.addView(title);
+
+                      LinearLayout row1 = new LinearLayout(base);
+                      LinearLayout row2 = new LinearLayout(base);
+                      row1.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                      row2.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+                      TextView bRear = button(base, "خلفي", 0xFF3A3A3C);
+                      TextView bFront = button(base, "أمامي", 0xFF3A3A3C);
+                      TextView bBoth = button(base, "٣٦٠ درجة", 0xFF3A3A3C);
+                      TextView bBright = button(base, "السطوع", 0xFF3A3A3C);
+                      row1.addView(bRear, cell(base));
+                      row1.addView(bFront, cell(base));
+                      row2.addView(bBoth, cell(base));
+                      row2.addView(bBright, cell(base));
+                      root.addView(row1);
+                      root.addView(row2);
+
+                      bRear.setOnClickListener(new View.OnClickListener() {
+                          @Override
+                          public void onClick(View v) {
+                              rear(cm);
+                              d.dismiss();
+                          }
+                      });
+                      bFront.setOnClickListe
+          @Override
+                          public void onClick(View v) {
+                              front(cm);
+                              d.dismiss();
+                          }
+                      });
+                      bBoth.setOnClickListener(new View.OnClickListener() {
+                          @Override
+                          public void onClick(View v) {
+                              both(cm);
+                              d.dismiss();
+                          }
+                      });
+                      bBright.setOnClickListener(new View.OnClickListener() {
+                          @Override
+                          public void onClick(View v) {
+                              d.dismiss();
+                              try {
+                                  Class<?> k = Class.forName("dev.flexy.controlcenter.FeatureDisplaySound");
+                                  for (Method m : k.getDeclaredMethods()) {
+                                      if (m.getName().equals("onLongPress") && m.getParameterTypes().length == 3) {
+                                          m.setAccessible(true);
+                                          m.invoke(null, cc, module, key);
+                                          return;
+                                      }
+                                  }
+                              } catch (Throwable t) {
+                                  log("brightness: " + t);
+                              }
+                          }
+                      });
+
+                      d.setContentView(root);
+                      d.setCanceledOnTouchOutside(true);
+                      Window w = d.getWindow();
+                      if (w != null) {
+                          w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                          w.setType(WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG);
+                          WindowManager.LayoutParams lp = w.getAttributes();
+                          lp.width = dp(base, 320);
+                          lp.dimAmount = 0.4f;
+                          w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                          w.setAttributes(lp);
+                      }
+                      d.show();
+                  } catch (Throwable t) {
+                      log("show: " + t);
+                  }
+              }
+          }
+          JAVA
+          keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=local"
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)
+          mkdir -p cls dexout
+          javac --release 8 -cp $PL/android.jar -d cls fix/dev/flexy/controlcenter/TorchMenu.java
+          $BT/d8 --min-api 26 --output dexout $(find cls -name '*.class')
+          mkdir -p out
+          for V in M2; do
+            rm -rf dec
+            java -jar apktool.jar d -r -f "$SRC" -o dec
+            python3 patch.py $V dec
+            java -jar apktool.jar b dec -o raw$V.apk
+            python3 repack.py raw$V.apk st$V.apk dexout/classes.dex
+            $BT/zipalign -f -p 4 st$V.apk al$V.apk
+            $BT/apksigner sign --ks k.jks --ks-pass pass:android --key-pass pass:android --out out/iControlCenter-patch-$V.apk al$V.apk
+            $BT/apksigner verify out/iControlCenter-patch-$V.apk
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icc-patched
+          path: out/*.apk
+          
