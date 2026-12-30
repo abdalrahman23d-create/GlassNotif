@@ -1,28 +1,16 @@
 package dev.flexy.controlcenter;
 
-import android.app.Dialog;
 import android.content.Context;
-import android.content.ContextWrapper;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
-import android.os.Handler;
-import android.os.Looper;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.HashMap;
 
 public final class TorchMenu {
-    private static final HashMap<String, Boolean> ON = new HashMap<>();
-    private static boolean watching;
+    private TorchMenu() {
+    }
 
     private static void log(String m) {
         try {
@@ -31,33 +19,16 @@ public final class TorchMenu {
         }
     }
 
-    private static boolean on(String id) {
-        Boolean b = ON.get(id);
-        return b != null && b;
-    }
-
-    private static void watch(final CameraManager cm) {
-        if (watching) return;
-        watching = true;
-        cm.registerTorchCallback(new CameraManager.TorchCallback() {
-            @Override
-            public void onTorchModeChanged(String id, boolean enabled) {
-                ON.put(id, enabled);
-            }
-        }, new Handler(Looper.getMainLooper()));
-    }
-
     private static void set(CameraManager cm, String id, boolean value) {
         try {
             cm.setTorchMode(id, value);
-            ON.put(id, value);
         } catch (Throwable t) {
             log("setTorchMode " + id + " " + value + ": " + t);
         }
     }
 
     private static void rear(CameraManager cm) {
-        if (on("0") && !on("1")) {
+        if (TorchSync.isOn("0") && !TorchSync.isOn("1")) {
             set(cm, "0", false);
             return;
         }
@@ -66,7 +37,7 @@ public final class TorchMenu {
     }
 
     private static void front(CameraManager cm) {
-        if (on("1") && !on("0")) {
+        if (TorchSync.isOn("1") && !TorchSync.isOn("0")) {
             set(cm, "1", false);
             return;
         }
@@ -75,7 +46,7 @@ public final class TorchMenu {
     }
 
     private static void both(CameraManager cm) {
-        if (on("0") && on("1")) {
+        if (TorchSync.isOn("0") && TorchSync.isOn("1")) {
             set(cm, "0", false);
             set(cm, "1", false);
             return;
@@ -84,129 +55,90 @@ public final class TorchMenu {
         set(cm, "1", true);
     }
 
-    private static int dp(Context c, int v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
-    }
-
-    private static TextView button(Context c, String text, int fill) {
-        TextView t = new TextView(c);
-        t.setText(text);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(c, 8), dp(c, 18), dp(c, 8), dp(c, 18));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(dp(c, 18));
-        t.setBackground(g);
-        return t;
-    }
-
-    private static LinearLayout.LayoutParams cell(Context c) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        p.setMargins(dp(c, 5), dp(c, 5), dp(c, 5), dp(c, 5));
-        return p;
-    }
-
-    // called from the flashlight tile on a long press; first two arguments are the stock view and module
-    public static void show(final Object cc, final Object module, final String key) {
+    // rear flash at its strongest level (Android 13+ torch strength API)
+    private static void bright(CameraManager cm) {
         try {
-            final Context base = ((View) cc).getContext();
-            final CameraManager cm = (CameraManager) base.getSystemService(Context.CAMERA_SERVICE);
-            watch(cm);
-
-            final Dialog d = new Dialog(new ContextWrapper(base) {
-                @Override
-                public Object getSystemService(String name) {
-                    return base.getSystemService(name);
+            set(cm, "1", false);
+            int max = 1;
+            try {
+                Field f = CameraCharacteristics.class.getField("FLASH_INFO_STRENGTH_MAXIMUM_LEVEL");
+                Object key = f.get(null);
+                Object v = cm.getCameraCharacteristics("0").get((CameraCharacteristics.Key<?>) key);
+                if (v instanceof Integer) {
+                    max = ((Integer) v).intValue();
                 }
-            }, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
-
-            LinearLayout root = new LinearLayout(base);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            root.setPadding(dp(base, 14), dp(base, 14), dp(base, 14), dp(base, 14));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xF2202020);
-            bg.setCornerRadius(dp(base, 28));
-            root.setBackground(bg);
-
-            TextView title = new TextView(base);
-            title.setText("الكشاف");
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-            title.setPadding(dp(base, 10), dp(base, 6), dp(base, 10), dp(base, 10));
-            root.addView(title);
-
-            LinearLayout row1 = new LinearLayout(base);
-            LinearLayout row2 = new LinearLayout(base);
-            row1.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            row2.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-
-            TextView bRear = button(base, "خلفي", 0xFF3A3A3C);
-            TextView bFront = button(base, "أمامي", 0xFF3A3A3C);
-            TextView bBoth = button(base, "٣٦٠ درجة", 0xFF3A3A3C);
-            TextView bBright = button(base, "السطوع", 0xFF3A3A3C);
-            row1.addView(bRear, cell(base));
-            row1.addView(bFront, cell(base));
-            row2.addView(bBoth, cell(base));
-            row2.addView(bBright, cell(base));
-            root.addView(row1);
-            root.addView(row2);
-
-            bRear.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    rear(cm);
-                    d.dismiss();
-                }
-            });
-            bFront.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    front(cm);
-                    d.dismiss();
-                }
-            });
-            bBoth.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    both(cm);
-                    d.dismiss();
-                }
-            });
-            bBright.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    d.dismiss();
-                    try {
-                        Class<?> k = Class.forName("dev.flexy.controlcenter.FeatureDisplaySound");
-                        for (Method m : k.getDeclaredMethods()) {
-                            if (m.getName().equals("onLongPress") && m.getParameterTypes().length == 3) {
-                                m.setAccessible(true);
-                                m.invoke(null, cc, module, key);
-                                return;
-                            }
-                        }
-                    } catch (Throwable t) {
-                        log("brightness: " + t);
-                    }
-                }
-            });
-
-            d.setContentView(root);
-            d.setCanceledOnTouchOutside(true);
-            Window w = d.getWindow();
-            if (w != null) {
-                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-                w.setType(WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG);
-                WindowManager.LayoutParams lp = w.getAttributes();
-                lp.width = dp(base, 320);
-                lp.dimAmount = 0.4f;
-                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                w.setAttributes(lp);
+            } catch (Throwable t) {
+                log("max level: " + t);
             }
-            d.show();
+            log("rear max strength = " + max);
+            if (max > 1) {
+                Method m = CameraManager.class.getMethod("turnOnTorchWithStrengthLevel", String.class, Integer.TYPE);
+                m.invoke(cm, "0", Integer.valueOf(max));
+            } else {
+                set(cm, "0", true);
+            }
+        } catch (Throwable t) {
+            log("bright: " + t);
+        }
+    }
+
+    private static Object call(Object target, String name, Object... args) throws Exception {
+        for (Method m : target.getClass().getMethods()) {
+            if (!m.getName().equals(name) || m.getParameterTypes().length != args.length) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            boolean ok = true;
+            for (int i = 0; i < p.length; i++) {
+                Object a = args[i];
+                if (p[i].isPrimitive()) {
+                    if (a == null) {
+                        ok = false;
+                    }
+                } else if (a != null && !p[i].isInstance(a)) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                return m.invoke(target, args);
+            }
+        }
+        throw new NoSuchMethodException(name);
+    }
+
+    private static Runnable act(final CameraManager cm, final int which) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                if (which == 0) {
+                    rear(cm);
+                } else if (which == 1) {
+                    front(cm);
+                } else if (which == 2) {
+                    both(cm);
+                } else {
+                    bright(cm);
+                }
+            }
+        };
+    }
+
+    // called from the flashlight tile on a long press: opens a native iCC glass menu above the control center
+    public static void show(Object cc, Object module, String key) {
+        try {
+            Context ctx = ((View) cc).getContext();
+            CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+            Object menu = Class.forName("dev.flexy.controlcenter.Menu").getConstructor().newInstance();
+            call(menu, "from", cc, module);
+            call(menu, "width", Float.valueOf(250.0f));
+            boolean r = TorchSync.isOn("0") && !TorchSync.isOn("1");
+            boolean f = TorchSync.isOn("1") && !TorchSync.isOn("0");
+            boolean b = TorchSync.isOn("0") && TorchSync.isOn("1");
+            call(menu, "item", r ? "flashlight.on" : "flashlight", "\u062e\u0644\u0641\u064a", act(cm, 0));
+            call(menu, "item", f ? "flashlight.on" : "flashlight", "\u0623\u0645\u0627\u0645\u064a", act(cm, 1));
+            call(menu, "item", b ? "flashlight.on" : "flashlight", "\u0663\u0666\u0660 \u062f\u0631\u062c\u0629", act(cm, 2));
+            call(menu, "item", "sun", "\u062e\u0644\u0641\u064a \u0623\u0633\u0637\u0639", act(cm, 3));
+            call(menu, "show", cc);
         } catch (Throwable t) {
             log("show: " + t);
         }
