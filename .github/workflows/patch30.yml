@@ -336,10 +336,13 @@ jobs:
           mkdir -p fix/dev/flexy/controlcenter
           test -f TorchMenu.java || { echo 'ERROR: TorchMenu.java is missing from the repo root'; exit 1; }
           cp TorchMenu.java fix/dev/flexy/controlcenter/TorchMenu.java
-          test -f LockShade.java || { echo 'ERROR: LockShade.java is missing from the repo root'; exit 1; }
-          cp LockShade.java fix/dev/flexy/controlcenter/LockShade.java
-          test -f LockGate.java || { echo 'ERROR: LockGate.java is missing from the repo root'; exit 1; }
-          cp LockGate.java fix/dev/flexy/controlcenter/LockGate.java
+          pick() { find . -maxdepth 1 -type f -iname "$1*.java" | while IFS= read -r f; do if grep -q "$2" "$f"; then echo "$f"; break; fi; done; }
+          LSF=$(pick lockshade 'Class.forName("dev.flexy.controlcenter.CCHost")')
+          LGF=$(pick lockgate 'Class.forName("dev.flexy.controlcenter.Controls")')
+          if [ -z "$LSF" ] || [ -z "$LGF" ]; then echo "ERROR: LockShade/LockGate (new reflection version) not found. LSF=[$LSF] LGF=[$LGF]"; ls -la | cat -A | head -60; exit 1; fi
+          echo "using $LSF and $LGF"
+          cp "$LSF" fix/dev/flexy/controlcenter/LockShade.java
+          cp "$LGF" fix/dev/flexy/controlcenter/LockGate.java
           keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=local"
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
           PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)
@@ -351,16 +354,4 @@ jobs:
             rm -rf dec
             java -jar apktool.jar d -r -f "$SRC" -o dec
             python3 patch.py $V dec
-            java -jar apktool.jar b dec -o raw$V.apk
-            python3 repack.py raw$V.apk st$V.apk dexout/classes.dex
-            $BT/zipalign -f -p 4 st$V.apk al$V.apk
-            $BT/apksigner sign --ks k.jks --ks-pass pass:android --key-pass pass:android --out out/iControlCenter-patch-$V.apk al$V.apk
-                      $BT/apksigner verify out/iControlCenter-patch-$V.apk
-          done
-          ls -la out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: icc-patched
-          path: out/*.apk
-          
- 
+       
